@@ -1,4 +1,4 @@
-"""Shard merge pipeline.
+"""Shard merge pipeline package.
 
 Stages exchange plain dicts, and the shapes below are the contract; they do not
 move between versions:
@@ -6,8 +6,6 @@ move between versions:
     Record = {"id": int, "at": int, "shard": str, "version": int, "state": str, "note": str}
     Hit    = {"id": int, "at": int, "shard": str, "version": int, "state": str}
     Spec   = {"shard": str, "min_state": str, "until": int, "limit": int}
-
-<<RANK_DOC>>
 
 A condition limit stops at 40, and an event time must sit inside
 [1600000000, 1900000000].
@@ -17,7 +15,11 @@ A caller may hand in a meter; otherwise the stage charges a throw-away one, so
 nothing depends on module level state and a replay costs the same every time.
 """
 
-__all__ = ["Meter", "__version__"]
+from __future__ import annotations
+
+__all__ = ["Meter", "__version__", "VERSION", "LADDER", "RANK",
+           "ENTITY_KEY", "MID_KEY", "RANK_KEY", "FLOOR_KEY", "WINDOW_KEY",
+           "LIMIT_MAX", "POSITIONAL", "AT_MIN", "AT_MAX", "NOTE_MAX"]
 
 __version__ = "merge-2"
 VERSION = "merge-2"
@@ -28,8 +30,14 @@ ENTITY_KEY = "shard"
 MID_KEY = "version"
 RANK_KEY = "state"
 FLOOR_KEY = "min_state"
+WINDOW_KEY = "until"
 LIMIT_MAX = 40
 POSITIONAL = ("id", "at", "shard", "version", "state")
+
+#: Inclusive bounds for an event timestamp accepted at intake.
+AT_MIN = 1600000000
+AT_MAX = 1900000000
+NOTE_MAX = 150
 
 
 class Meter:

@@ -1,39 +1,54 @@
-"""Bounded store for assembled hit lists.
+"""Bounded store for assembled result id lists.
 
-The store is keyed by an opaque key the caller builds.  When the store is full
-one resident is dropped so a burst of distinct conditions cannot grow it
-without bound; picking the victim at random keeps admission unbiased when the
-popularity of conditions shifts, which is the common shape of a query load.
+The store is keyed by the full canonical condition tuple
+``(shard, min_state, until, limit)`` -- a key that omits any condition
+dimension would make two different questions share one answer.
 
-Values are handed back exactly as they were stored.
+Residents are kept in least-recently-used order with :class:`OrderedDict`, so
+eviction is fully deterministic and independent of hash randomisation or
+arrival shuffles.  A capacity of ``0`` disables storage entirely: every call
+recomputes, which keeps correctness identical at every capacity tier
+(0, 1, 3, 8, ...).
+
+Values are immutable tuples of record ids; callers receive freshly assembled
+hit dicts, never the stored value itself, so mutating a returned list cannot
+poison a later query.
 """
 
 from __future__ import annotations
 
-import random
+from collections import OrderedDict
 
 
 class Cache:
-    """A small key/value store with a bounded resident count."""
+    """A small bounded LRU key/value store."""
 
     def __init__(self, capacity=8):
         self.capacity = int(capacity)
-        self._data = {}
+        if self.capacity < 0:
+            self.capacity = 0
+        self._data = OrderedDict()
         self.hits = 0
         self.misses = 0
 
     def get(self, key):
         if key in self._data:
             self.hits += 1
+            self._data.move_to_end(key)
             return self._data[key]
         self.misses += 1
         return None
 
     def put(self, key, value):
-        if key not in self._data and len(self._data) > self.capacity:
-            victims = sorted(self._data, key=repr)
-            self._data.pop(random.choice(victims))
+        if self.capacity <= 0:
+            return
+        if key in self._data:
+            self._data[key] = value
+            self._data.move_to_end(key)
+            return
         self._data[key] = value
+        while len(self._data) > self.capacity:
+            self._data.popitem(last=False)
 
     def stats(self):
         return {
@@ -44,3 +59,6 @@ class Cache:
 
     def keys(self):
         return sorted(repr(key) for key in self._data)
+
+    def __len__(self):
+        return len(self._data)

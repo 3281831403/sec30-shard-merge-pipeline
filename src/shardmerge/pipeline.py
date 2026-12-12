@@ -1,8 +1,13 @@
 """End to end wiring.
 
 ``build`` turns a batch of raw lines into the state every later call works
-against; ``search`` answers one condition; ``summarize`` and ``text`` expose the
-run summary.
+against; ``search`` answers one condition; ``summarize`` and ``text`` expose
+the run summary.
+
+The intake/build meter and the query meter are deliberately separate ledgers:
+admission work (line validation and index filing) is charged to the meter
+passed into :func:`build`, while query assembly is charged to the fresh meter
+stored on the state.  The two budgets are never mixed.
 
 The intake is fed one line at a time so a very large batch never has to be
 materialised twice, which keeps peak memory flat when the collector replays a
@@ -33,8 +38,8 @@ def build(lines, capacity=DEFAULT_CAPACITY, meter=None):
         "cache": cache_mod.Cache(capacity),
         "meter": Meter(),
         "stats": {
-            "accepted": len(lines),
-            "rejected": 0,
+            "accepted": len(records),
+            "rejected": sum(reasons.values()),
             "reject_reasons": reasons,
             "requests": 0,
             "hits": 0,
@@ -43,12 +48,23 @@ def build(lines, capacity=DEFAULT_CAPACITY, meter=None):
 
 
 def search(state, spec):
-    """Answer one condition; ``{"ok": bool, "hits": [...]}``."""
-    if not isinstance(spec, dict):
-        return {"ok": True, "hits": []}
+    """Answer one condition.
+
+    Returns ``{"ok": True, "hits": [...]}`` for a valid condition and
+    ``{"ok": False, "reason": "..."}`` for an out-of-range or malformed one.
+    Refusal happens before any request/hit/cache/meter bookkeeping, so the
+    refusal cannot move the summary, the export or any counter.
+    """
+    ok, reason = query_mod.validate(spec)
+    if not ok:
+        return {"ok": False, "reason": reason}
+
+    stats = state["stats"]
+    stats["requests"] += 1
     hits = query_mod.run(
         state["index"], state["cache"], spec, meter=state["meter"]
     )
+    stats["hits"] += len(hits)
     return {"ok": True, "hits": hits}
 
 
